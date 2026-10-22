@@ -1,6 +1,6 @@
 # @logicgridai/saferelay-sdk
 
-Zero-trust DLP primitives and React helpers for paste-time redaction of secrets and regulated identifiers.
+Zero-trust DLP primitives and React helpers for paste-time redaction of secrets and regulated identifiers. Same local engine as SafeRelay Browser Relay, Desktop, and CLI — **8 shields, 69 pattern types**, all redaction on-device.
 
 [![npm](https://img.shields.io/npm/v/@logicgridai/saferelay-sdk)](https://www.npmjs.com/package/@logicgridai/saferelay-sdk)
 [![License](https://img.shields.io/badge/license-PROPRIETARY-red)](https://saferelay.ai)
@@ -41,7 +41,11 @@ function MyComponent() {
   const { sanitize, vault } = useSafeRelay()
 
   const handleSubmit = (text: string) => {
-    const { sanitized, count, matches } = sanitize(text)
+    const { sanitized, count, matches, blocked } = sanitize(text)
+    if (blocked) {
+      // Exfiltration Shield tripped — bulk sensitive data was NOT relayed.
+      return
+    }
     // sanitized: "OPENAI_KEY=sk-proj-abc" → "OPENAI_KEY=[OPENAI_KEY_1]"
     // count: number of redactions
     // matches: array of { type, placeholder, original }
@@ -53,7 +57,7 @@ function MyComponent() {
 
 ## Choosing what to redact
 
-Patterns are organized into groups: `devsec`, `fintech`, `corporate`, and `civic`.
+Patterns are organized into groups: `devsec`, `fintech`, `corporate`, `civic`, and `gov_cui`.
 Enable only the groups (or specific types) your app needs via `enabledPatterns`:
 
 ```tsx
@@ -73,7 +77,31 @@ const fintechOnly = THREAT_PATTERNS.filter(p => p.group === 'fintech')
 console.log(PATTERN_TYPES) // ['IP', 'OPENAI_KEY', 'AWS_KEY', ...]
 ```
 
-## Named API key labels (v0.4.0+)
+## Exfiltration Shield (bulk-paste protection)
+
+Beyond per-value redaction, the SDK blocks **bulk exports** — a sign someone is dumping
+a dataset rather than pasting a snippet. Thresholds match SafeRelay Desktop: **≥3 SSNs,
+≥5 Luhn-valid credit cards, or ≥20 email addresses** in a single input.
+
+When tripped, `sanitize()` returns `{ blocked: true, sanitized: '' }` through the React
+provider (nothing is relayed), and fires a `BULK_COPY_BLOCKED` violation event. Working
+with the `Tokenizer` directly, it throws `ExfiltrationBlockedError`:
+
+```ts
+import { Tokenizer, ExfiltrationBlockedError } from '@logicgridai/saferelay-sdk'
+
+try {
+  tokenizer.sanitize(bulkText)
+} catch (err) {
+  if (err instanceof ExfiltrationBlockedError) {
+    console.warn('Bulk export blocked:', err.result.categories, err.result.matchCount)
+  }
+}
+```
+
+The shield is on by default; disable it per provider with `exfiltrationShield={false}`.
+
+## Named API key labels
 
 Each provider gets its own placeholder type — making redacted output self-documenting:
 
@@ -110,9 +138,11 @@ The SDK uses the surrounding label to assign the correct type, and preserves the
 A bare, unlabeled 11-digit number is still redacted (as `[NG_NIN_1]`) so nothing leaks —
 it just receives a generic label when no context is present.
 
-## What gets redacted (53 types)
+## What gets redacted (69 types, 8 shields)
 
-Free tier covers developer secrets; Pro adds regulated PII and compliance identifiers.
+Free tier covers developer secrets; Pro adds regulated PII, corporate, civic, and Gov/CUI identifiers.
+All national-ID patterns are checksum-validated (Luhn, mod-97 IBAN, Verhoeff Aadhaar, CPF, TFN, UK VAT)
+to minimize false positives.
 
 | Pattern | Group | Free | Pro |
 |---------|-------|------|-----|
@@ -125,9 +155,10 @@ Free tier covers developer secrets; Pro adds regulated PII and compliance identi
 | Stripe secret + publishable keys | devsec | ✓ | ✓ |
 | Docker / npm / Twilio / SendGrid tokens | devsec | ✓ | ✓ |
 | Bearer tokens, generic API keys | devsec | ✓ | ✓ |
+| Connection-string credentials | devsec | ✓ | ✓ |
 | Bitcoin / Ethereum addresses | devsec | ✓ | ✓ |
 | Solana addresses, WIF crypto keys | devsec | ✓ | ✓ |
-| Seed phrases (12 / 24 word) | devsec | ✓ | ✓ |
+| Seed phrases (12 / 24 word, BIP-39) | devsec | ✓ | ✓ |
 | PEM private keys | devsec | ✓ | ✓ |
 | .env file values | devsec | ✓ | ✓ |
 | MAC addresses | devsec | — | ✓ |
@@ -135,47 +166,60 @@ Free tier covers developer secrets; Pro adds regulated PII and compliance identi
 | Credit cards (Luhn-validated) | fintech | — | ✓ |
 | US SSN | fintech | — | ✓ |
 | Email addresses | fintech | — | ✓ |
-| EU IBAN | fintech | — | ✓ |
+| EU IBAN (mod-97) | fintech | — | ✓ |
 | UK NINO | fintech | — | ✓ |
 | Nigeria NIN / BVN / Bank / Phone | fintech | — | ✓ |
 | Canada SIN | fintech | — | ✓ |
-| India Aadhaar / PAN | fintech | — | ✓ |
+| India Aadhaar (Verhoeff) / PAN | fintech | — | ✓ |
 | South Africa ID | fintech | — | ✓ |
-| Australia TFN | fintech | — | ✓ |
-| Brazil CPF | fintech | — | ✓ |
+| Australia TFN (checksum) | fintech | — | ✓ |
+| Brazil CPF (checksum) | fintech | — | ✓ |
 | Singapore NRIC | fintech | — | ✓ |
 | Germany Tax ID | fintech | — | ✓ |
 | US Green Card | fintech | — | ✓ |
-| EIN / DUNS / EU VAT | corporate | — | ✓ |
+| EIN / DUNS / EU VAT / GB VAT | corporate | — | ✓ |
 | GPS coordinates | civic | — | ✓ |
 | UNHCR registration IDs | civic | — | ✓ |
 | Donor / beneficiary case IDs | civic | ✓ | ✓ |
-| Custom Protected Terms | — | — | ✓ |
+| **CUI markings & banners** (CUI//SP-*) | **gov_cui** | — | ✓ |
+| **DoD contract numbers (PIID)** | **gov_cui** | — | ✓ |
+| **CAGE codes, SAM.gov UEI** | **gov_cui** | — | ✓ |
+| **DoD ID / EDIPI** | **gov_cui** | — | ✓ |
+| **FOUO, NOFORN, REL TO, DIST statements** | **gov_cui** | — | ✓ |
+| **ITAR / EAR99 / ECCN export controls** | **gov_cui** | — | ✓ |
+| **.gov / .mil emails, FedRAMP IDs** | **gov_cui** | — | ✓ |
+| Custom Protected Terms | customTerms | — | ✓ |
+
+Plus the **Exfiltration Shield** — a bulk-paste threshold block (see above), active in Protected mode.
 
 ## Core modules
 
-`Vault`, `Tokenizer`, and `THREAT_PATTERNS` are free of browser APIs and run in Node.js or the browser — use them in CI/CD pipelines, serverless functions, or anywhere React isn't available.
+`Vault`, `Tokenizer`, `THREAT_PATTERNS`, and `checkExfiltration` are free of browser APIs and run in Node.js or the browser — use them in CI/CD pipelines, serverless functions, or anywhere React isn't available.
 
 ```ts
 import { THREAT_PATTERNS, FREE_PATTERNS, PRO_PATTERNS, PATTERN_TYPES } from '@logicgridai/saferelay-sdk'
 
 const freeOnly = THREAT_PATTERNS.filter(p => p.freeTier)
-console.log(PATTERN_TYPES.length) // 53
+console.log(PATTERN_TYPES.length) // 69
 ```
 
 ## Pricing
 
-| Tier | Price | Get it |
-|------|-------|--------|
-| Free | $0 | [Chrome Web Store](https://chromewebstore.google.com/detail/odeoilooelkodahbbdokbollgahdcaag) |
-| Pro | $7.99/mo or $59/yr | [safepaste.app/#pricing](https://safepaste.app/#pricing) |
-| SafeRelay Suite | $99 one-time | [safepaste.app/saferelay](https://safepaste.app/saferelay) |
+Browser extension is free (Chrome; Firefox pending review). Desktop app is free to download; Pro unlocks the heavier shields. See [saferelay.ai](https://saferelay.ai/#pricing) for current plans.
+
+| Plan | Price |
+|------|-------|
+| Free | $0 — browser & desktop |
+| Browser Relay Pro | $6.99/mo or $69/yr |
+| Desktop Pro | $9.99/mo or $99/yr |
+| SafeRelay Suite (both) | $12.99/mo or $129/yr |
+| Founder Lifetime (Browser + Desktop) | $99 one-time — first 100 founders |
 
 ## Related packages
 
-- **Browser Extension** — SafeRelay — Local AI DLP (Chrome & Firefox)
+- **Browser Extension** — SafeRelay — Local AI DLP (Chrome; Firefox pending)
+- **Desktop app** — [saferelay.ai](https://saferelay.ai) (Windows)
 - **Python CLI** — [`pip install saferelay`](https://pypi.org/project/saferelay/)
-- **Docker** — [`docker pull logicgridai/saferelay`](https://hub.docker.com/r/logicgridai/saferelay)
 
 ## License
 

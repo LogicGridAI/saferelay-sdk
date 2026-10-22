@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react'
-import { Tokenizer } from '../core/tokenizer'
+import { Tokenizer, ExfiltrationBlockedError } from '../core/tokenizer'
 import { Vault } from '../core/vault'
 import type { SafePasteConfig, SanitizeResult, ViolationEvent } from '../core/types'
 import { SafePasteContext } from './context'
@@ -52,7 +52,37 @@ export function SafeRelayProvider({
     if (tokenizer == null) {
       return { sanitized: text, count: 0, matches: [] }
     }
-    const result = tokenizer.sanitize(text)
+
+    let result: SanitizeResult
+    try {
+      result = tokenizer.sanitize(text)
+    } catch (err) {
+      // ── Exfiltration Shield: a bulk-paste block throws here. ──────────────
+      // The Tokenizer already fired the BULK_COPY_BLOCKED ViolationEvent via
+      // onViolation before throwing, so we must NOT re-fire it. We fail CLOSED:
+      // nothing is relayed, no original text is surfaced. We also POST the
+      // block to the webhook (the Tokenizer fires onViolation but not the
+      // webhook), then return a safe empty result so the host app never
+      // receives the raw bulk-sensitive text and the component does not crash.
+      if (err instanceof ExfiltrationBlockedError) {
+        if (webhookUrl) {
+          void fetch(webhookUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(err.violation),
+          }).catch(() => {})
+        }
+        setStats((s) => ({
+          totalRedacted: s.totalRedacted,
+          sessionCount: s.sessionCount + 1,
+        }))
+        // Fail closed: return empty sanitized text — the bulk paste is dropped.
+        return { sanitized: '', count: 0, matches: [], blocked: true }
+      }
+      // Any other engine error: fail closed, surface nothing raw.
+      return { sanitized: '', count: 0, matches: [], blocked: true }
+    }
+
     if (result.count > 0) {
       setStats((s) => ({
         totalRedacted: s.totalRedacted + result.count,

@@ -1,7 +1,7 @@
 {
     "name": "@logicgridai/saferelay-sdk",
-    "version": "0.5.1",
-    "description": "Zero-trust local DLP SDK for React applications — SafeRelay.ai",
+    "version": "0.6.1",
+    "description": "Zero-trust local DLP SDK for React applications — 8 shields incl. Gov/CUI + exfiltration — SafeRelay.ai",
     "main": "dist/index.js",
     "module": "dist/index.mjs",
     "types": "dist/index.d.ts",
