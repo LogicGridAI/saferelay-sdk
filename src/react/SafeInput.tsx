@@ -25,6 +25,13 @@ export const SafeInput = forwardRef<HTMLInputElement, SafeInputProps>(
       const text = e.clipboardData.getData('text/plain')
       if (!text) return
       const result = sanitize(text)
+      if (result.blocked) {
+        // Nothing may reach the field. Without preventDefault the browser would
+        // paste the raw text itself.
+        e.preventDefault()
+        onSanitized?.(result)
+        return
+      }
       if (result.count > 0) {
         e.preventDefault()
         insertTextAtInput(e.currentTarget, result.sanitized)

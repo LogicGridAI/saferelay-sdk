@@ -24,7 +24,7 @@ function App() {
       tier="pro"
       licenseKey={process.env.REACT_APP_SAFERELAY_KEY}
     >
-      {/* SafeInput and SafeTextArea auto-redact on paste */}
+      {/* SafeInput and SafeTextArea redact on paste (not typing or drag-and-drop) */}
       <SafeInput placeholder="Paste anything safely..." />
       <SafeTextArea placeholder="Logs, configs, API responses..." />
     </SafeRelayProvider>
@@ -83,7 +83,8 @@ Beyond per-value redaction, the SDK blocks **bulk exports** — a sign someone i
 a dataset rather than pasting a snippet. Thresholds match SafeRelay Desktop: **≥3 SSNs,
 ≥5 Luhn-valid credit cards, or ≥20 email addresses** in a single input.
 
-When tripped, `sanitize()` returns `{ blocked: true, sanitized: '' }` through the React
+When tripped, `SafeInput` and `SafeTextArea` drop the paste and call `onSanitized` with
+`blocked: true`. `sanitize()` returns `{ blocked: true, sanitized: '' }` through the React
 provider (nothing is relayed), and fires a `BULK_COPY_BLOCKED` violation event. Working
 with the `Tokenizer` directly, it throws `ExfiltrationBlockedError`:
 
@@ -191,6 +192,15 @@ to minimize false positives.
 | Custom Protected Terms | customTerms | — | ✓ |
 
 Plus the **Exfiltration Shield** — a bulk-paste threshold block (see above), active in Protected mode.
+
+## What this SDK does not do
+
+It is a guard rail in the user's own browser, not access control. The original values and the
+`tier` setting live in the page, where the user can read and change them. To decide who may see
+a value, authorize on your server and send the browser only what that user may see.
+
+> **Upgrade to 0.6.2 or later.** Earlier versions could let a blocked bulk paste through as raw
+> text. See [CHANGELOG.md](https://github.com/LogicGridAI/saferelay-sdk/blob/main/CHANGELOG.md).
 
 ## Core modules
 

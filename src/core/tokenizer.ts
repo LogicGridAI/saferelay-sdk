@@ -2,6 +2,11 @@ import type { Pattern, SafePasteConfig, SanitizeResult, ViolationEvent, Exfiltra
 import { THREAT_PATTERNS, checkExfiltration, normalizeWithMap } from './patterns'
 import type { Vault } from './vault'
 
+/**
+ * `enabledPatterns` entries may be pattern types (`US_SSN`) or groups
+ * (`fintech`). A list that selects nothing (a misspelling, or a Pro group on
+ * the free tier) must not switch protection off, so the tier's full set is used.
+ */
 function getActivePatterns(config: SafePasteConfig): Pattern[] {
   const tier = config.tier ?? 'free'
   let list = [...THREAT_PATTERNS]
@@ -11,9 +16,25 @@ function getActivePatterns(config: SafePasteConfig): Pattern[] {
   const enabled = config.enabledPatterns
   if (enabled && enabled.length > 0) {
     const allow = new Set(enabled)
-    list = list.filter((p) => allow.has(p.type))
+    const unknown = enabled.filter((e) => !THREAT_PATTERNS.some((p) => p.type === e || p.group === e))
+    if (unknown.length > 0) {
+      warnOnce(`enabledPatterns has unknown entries: ${unknown.join(', ')}`)
+    }
+    const selected = list.filter((p) => allow.has(p.type) || allow.has(p.group))
+    if (selected.length === 0) {
+      warnOnce(`enabledPatterns selects nothing on the "${tier}" tier; using every pattern of this tier`)
+      return list
+    }
+    return selected
   }
   return list
+}
+
+const warned = new Set<string>()
+function warnOnce(message: string): void {
+  if (warned.has(message)) return
+  warned.add(message)
+  if (typeof console !== 'undefined') console.warn(`SafeRelay: ${message}`)
 }
 
 /**

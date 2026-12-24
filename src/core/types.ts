@@ -60,6 +60,7 @@ export interface ExfiltrationResult {
 export interface SafePasteConfig {
   licenseKey?: string
   tier?: Tier
+  /** Pattern types (`US_SSN`) and/or groups (`fintech`). Omit for all of the tier. */
   enabledPatterns?: string[]
   onViolation?: (event: ViolationEvent) => void
   webhookUrl?: string

@@ -7,9 +7,10 @@ import { SafePasteContext } from './context'
 function tokenizerConfigSignature(
   tier: SafePasteConfig['tier'],
   enabledPatterns: SafePasteConfig['enabledPatterns'],
-  licenseKey: SafePasteConfig['licenseKey']
+  licenseKey: SafePasteConfig['licenseKey'],
+  exfiltrationShield: SafePasteConfig['exfiltrationShield']
 ): string {
-  return `${tier ?? 'free'}:${licenseKey ?? ''}:${(enabledPatterns ?? []).join('\0')}`
+  return `${tier ?? 'free'}:${exfiltrationShield !== false}:${licenseKey ?? ''}:${(enabledPatterns ?? []).join('\0')}`
 }
 
 export function SafeRelayProvider({
@@ -19,6 +20,7 @@ export function SafeRelayProvider({
   enabledPatterns,
   onViolation,
   webhookUrl,
+  exfiltrationShield = true,
 }: SafePasteConfig & { children: React.ReactNode }) {
   const vaultRef = useRef<Vault | null>(null)
   if (vaultRef.current == null) {
@@ -28,7 +30,7 @@ export function SafeRelayProvider({
 
   const tokenizerRef = useRef<Tokenizer | null>(null)
   const lastTokenizerSig = useRef<string>('')
-  const sig = tokenizerConfigSignature(tier, enabledPatterns, licenseKey)
+  const sig = tokenizerConfigSignature(tier, enabledPatterns, licenseKey, exfiltrationShield)
   if (tokenizerRef.current == null || lastTokenizerSig.current !== sig) {
     lastTokenizerSig.current = sig
     tokenizerRef.current = new Tokenizer(vault, {
@@ -37,20 +39,21 @@ export function SafeRelayProvider({
       enabledPatterns,
       onViolation,
       webhookUrl,
+      exfiltrationShield,
     })
   }
 
   const [stats, setStats] = useState({ totalRedacted: 0, sessionCount: 0 })
 
   const config: SafePasteConfig = useMemo(
-    () => ({ licenseKey, tier, enabledPatterns, onViolation, webhookUrl }),
-    [licenseKey, tier, enabledPatterns, onViolation, webhookUrl]
+    () => ({ licenseKey, tier, enabledPatterns, onViolation, webhookUrl, exfiltrationShield }),
+    [licenseKey, tier, enabledPatterns, onViolation, webhookUrl, exfiltrationShield]
   )
 
   const sanitize = useCallback((text: string): SanitizeResult => {
     const tokenizer = tokenizerRef.current
     if (tokenizer == null) {
-      return { sanitized: text, count: 0, matches: [] }
+      return { sanitized: '', count: 0, matches: [], blocked: true }
     }
 
     let result: SanitizeResult
